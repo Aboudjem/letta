@@ -526,6 +526,33 @@ class ArchiveManager:
                 archive_id=archive_ids[0],
                 actor=actor,
             )
+            # If archive has no passages and the agent's embedding config has changed,
+            # sync the config now — safe because there are no embeddings to mix
+            if archive.embedding_config != agent_state.embedding_config:
+                from sqlalchemy import func, select
+
+                async with db_registry.async_session() as session:
+                    result = await session.execute(
+                        select(func.count(ArchivalPassage.id)).where(
+                            ArchivalPassage.archive_id == archive.id,
+                            ArchivalPassage.is_deleted == False,
+                        )
+                    )
+                    passage_count = result.scalar() or 0
+
+                if passage_count == 0:
+                    async with db_registry.async_session() as session:
+                        archive_orm = await ArchiveModel.read_async(
+                            db_session=session,
+                            identifier=archive.id,
+                            actor=actor,
+                        )
+                        archive_orm.embedding_config = agent_state.embedding_config
+                        await archive_orm.update_async(session, actor=actor)
+                    archive = await self.get_archive_by_id_async(
+                        archive_id=archive.id,
+                        actor=actor,
+                    )
             return archive
 
         # Create a default archive for this agent (embedding_config is optional)
